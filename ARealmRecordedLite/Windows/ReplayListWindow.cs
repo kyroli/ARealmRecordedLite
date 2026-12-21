@@ -15,6 +15,8 @@ using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Dalamud.Bindings.ImGui;
+using Lumina.Excel;
+using Lumina.Excel.Sheets;
 
 namespace ARealmRecordedLite.Windows;
 
@@ -38,6 +40,7 @@ public unsafe partial class ReplayListWindow : Window
     private static bool   NeedSort      = true;
     private static int    EditingReplay = -1;
     private static string EditingName   = string.Empty;
+    private static string SearchFilter  = string.Empty;
     private static bool   ShowPluginSettings;
 
     private static readonly Regex DisplayNameRegex = MyRegex();
@@ -59,12 +62,15 @@ public unsafe partial class ReplayListWindow : Window
         ImGui.SetWindowPos(new Vector2(addon->X + addonW, addon->Y) + ImGuiHelpers.MainViewport.Pos);
         ImGui.SetWindowSize(new(500f * ImGuiHelpers.GlobalScale, addon->GetScaledHeight(true)));
 
-        if (ImGui.Button(FontAwesomeIcon.SyncAlt.ToIconString()))
+        var refresh = ImGui.Button(FontAwesomeIcon.SyncAlt.ToIconString());
+        ImGuiOm.TooltipHover("刷新列表");
+
+        var ready = ReplayFileManager.TryLoadReplayList(refresh);
+        if (!ready || refresh)
         {
-            ReplayFileManager.GetReplayList();
-            NeedSort = true;
+            EditingReplay = -1;
+            NeedSort      = true;
         }
-        ImGuiOm.TooltipHover("重新排序");
 
         ImGui.SameLine();
         if (ImGui.Button(FontAwesomeIcon.FolderOpen.ToIconString()))
@@ -72,29 +78,54 @@ public unsafe partial class ReplayListWindow : Window
         ImGuiOm.TooltipHover("打开回放文件目录");
 
         ImGui.SameLine();
-        if (ImGui.Button(FontAwesomeIcon.FileArchive.ToIconString()))
+        using (ImRaii.Disabled(!ready))
         {
-            ReplayFileManager.ArchiveReplays();
-            NeedSort = true;
+            if (ImGui.Button(FontAwesomeIcon.FileArchive.ToIconString()))
+            {
+                ReplayFileManager.ArchiveReplays();
+                NeedSort = true;
+            }
         }
-
         ImGuiOm.TooltipHover("存档不可播放的录像");
 
         ImGui.SameLine();
         if (ImGui.Button(FontAwesomeIcon.Cog.ToIconString()))
             ShowPluginSettings ^= true;
+        ImGuiOm.TooltipHover("设置");
+
+        if (!ShowPluginSettings)
+        {
+            ImGui.SameLine();
+            var hasFilter  = !string.IsNullOrEmpty(SearchFilter);
+            var clearWidth = hasFilter ? ImGui.GetFrameHeight() + ImGui.GetStyle().ItemSpacing.X : 0f;
+            ImGui.SetNextItemWidth(MathF.Max(80f * ImGuiHelpers.GlobalScale, ImGui.GetContentRegionAvail().X - clearWidth));
+            if (ImGui.InputTextWithHint("##SearchFilter", "搜索名称 / 副本...", ref SearchFilter, 128))
+                EditingReplay = -1;
+
+            if (hasFilter)
+            {
+                ImGui.SameLine();
+                if (ImGui.Button(FontAwesomeIcon.Times.ToIconString()))
+                {
+                    SearchFilter  = string.Empty;
+                    EditingReplay = -1;
+                }
+                ImGuiOm.TooltipHover("清空搜索");
+            }
+        }
 
         if (Service.GameConfig.UiConfig.TryGetBool(nameof(UiConfigOption.ContentsReplayEnable), out var b) && !b)
         {
-            ImGui.SameLine();
-            if (ImGui.Button("任务记录禁用中, 点击开启"))
+            if (ImGui.Button("任务记录禁用中, 点击开启", new Vector2(ImGui.GetContentRegionAvail().X, 0)))
                 Service.GameConfig.UiConfig.Set(nameof(UiConfigOption.ContentsReplayEnable), true);
         }
 
-        if (!ShowPluginSettings)
+        if (ShowPluginSettings)
+            DrawSetting();
+        else if (ready)
             DrawReplaysTable();
         else
-            DrawSetting();
+            ImGui.TextDisabled("正在加载录像列表...");
     }
 
     public static void DrawReplaysTable()
@@ -137,14 +168,23 @@ public unsafe partial class ReplayListWindow : Window
             NeedSort             = false;
         }
 
+        var keyword       = SearchFilter.Trim();
+        var cfcSheet      = Service.Data.GetExcelSheet<ContentFinderCondition>();
+        var currentCidHex = Service.PlayerState.ContentId != 0 ? $"{Service.PlayerState.ContentId:X16}" : string.Empty;
+
         for (var i = 0; i < ReplayFileManager.ReplayList.Count; i++)
         {
             var (file, replay) = ReplayFileManager.ReplayList[i];
-            var header      = replay.ReplayHeader;
-            var path        = file.FullName;
-            var fileName    = file.Name;
-            var displayName = DisplayNameRegex.Match(fileName) is { Success: true } match ? match.Groups[1].Value : fileName[..fileName.LastIndexOf('.')];
-            var isPlayable  = replay.ReplayHeader.IsPlayable;
+            var header         = replay.ReplayHeader;
+            var path           = file.FullName;
+            var fileName       = file.Name;
+            var isPlayable     = header.IsPlayable;
+
+            if (!TryResolveDisplayName(file, header, cfcSheet, currentCidHex, out var displayName, out var editName, out var isAltSlot))
+                continue;
+
+            if (!MatchesSearch(keyword, displayName, fileName, isAltSlot, header, cfcSheet))
+                continue;
 
             ImGui.TableNextRow();
 
@@ -164,7 +204,7 @@ public unsafe partial class ReplayListWindow : Window
                         ReplayFileManager.SetDutyRecorderMenuSelection((nint)agent, path, header);
                 }
 
-                if (replay.ReplayHeader.IsCurrentFormatVersion && ImGui.IsItemHovered())
+                if (header.IsCurrentFormatVersion && ImGui.IsItemHovered())
                 {
                     var (pulls, longestPull) = replay.GetPullInfo();
 
@@ -234,7 +274,7 @@ public unsafe partial class ReplayListWindow : Window
                 if (!ImGui.IsItemHovered() || !ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left)) continue;
 
                 EditingReplay = i;
-                EditingName   = fileName[..fileName.LastIndexOf('.')];
+                EditingName   = editName;
             }
             else
             {
@@ -254,6 +294,67 @@ public unsafe partial class ReplayListWindow : Window
         }
     }
 
+    private static bool TryResolveDisplayName(
+        FileInfo                           file,
+        in FFXIVReplay.Header              header,
+        ExcelSheet<ContentFinderCondition> cfcSheet,
+        string                             currentCidHex,
+        out string                         displayName,
+        out string                         editName,
+        out bool                           isAltSlot)
+    {
+        var fileName = file.Name;
+
+        if (file.Directory?.Name.Equals("replay", StringComparison.OrdinalIgnoreCase) == true &&
+            NativeSlotRegex().Match(fileName) is { Success: true } slotMatch                  &&
+            int.TryParse(slotMatch.Groups[2].Value, out var slotIndex)                        &&
+            slotIndex is >= 0 and <= 2)
+        {
+            if (!string.IsNullOrEmpty(currentCidHex) &&
+                slotMatch.Groups[1].Value.Equals(currentCidHex, StringComparison.OrdinalIgnoreCase))
+            {
+                displayName = string.Empty;
+                editName    = string.Empty;
+                isAltSlot   = false;
+                return false;
+            }
+
+            var dutyName = header.IsCurrentFormatVersion
+                               ? cfcSheet.GetRowOrDefault(header.ContentFinderConditionID)?.Name.ExtractText() ?? string.Empty
+                               : string.Empty;
+
+            displayName = $"{(string.IsNullOrEmpty(dutyName) ? "未命名录像" : dutyName)} [他号槽位 {slotIndex + 1}]";
+            editName    = dutyName;
+            isAltSlot   = true;
+            return true;
+        }
+
+        editName    = fileName[..fileName.LastIndexOf('.')];
+        displayName = DisplayNameRegex.Match(fileName) is { Success: true } match ? match.Groups[1].Value : editName;
+        isAltSlot   = false;
+        return true;
+    }
+
+    private static bool MatchesSearch(
+        string                             keyword,
+        string                             displayName,
+        string                             fileName,
+        bool                               isAltSlot,
+        in FFXIVReplay.Header              header,
+        ExcelSheet<ContentFinderCondition> cfcSheet)
+    {
+        if (string.IsNullOrEmpty(keyword)) return true;
+
+        if (displayName.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+            (!isAltSlot && fileName.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        if (isAltSlot || !header.IsCurrentFormatVersion) return false;
+
+        var dutyName = cfcSheet.GetRowOrDefault(header.ContentFinderConditionID)?.Name.ExtractText();
+        return !string.IsNullOrEmpty(dutyName) && dutyName.Contains(keyword, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void DrawSetting()
     {
         var save = false;
@@ -268,17 +369,26 @@ public unsafe partial class ReplayListWindow : Window
 
     private void OnAddon(AddonEvent type, AddonArgs? args)
     {
-        IsOpen = type switch
+        switch (type)
         {
-            AddonEvent.PostSetup   => true,
-            AddonEvent.PreFinalize => false,
-            _                      => IsOpen
-        };
+            case AddonEvent.PostSetup:
+                IsOpen = true;
+                break;
+            case AddonEvent.PreFinalize:
+                IsOpen             = false;
+                EditingReplay      = -1;
+                SearchFilter       = string.Empty;
+                ShowPluginSettings = false;
+                break;
+        }
     }
 
     public void Dispose() => Service.AddonLifecycle.UnregisterListener(OnAddon);
     
     [GeneratedRegex("(.+)[ _]\\d{4}\\.")]
     private static partial Regex MyRegex();
+
+    [GeneratedRegex("^FFXIV_([0-9A-Fa-f]{16})_(\\d{3})\\.dat$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NativeSlotRegex();
 }
 

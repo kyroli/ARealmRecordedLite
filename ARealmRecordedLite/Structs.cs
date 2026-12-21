@@ -22,19 +22,18 @@ public unsafe struct ContentsReplayModule
         return instance;
     }
     
-    public static void SetSavedReplayCIDs()
+    public static void SetSavedReplayCIDs(ulong? contentID = null)
     {
         if (Instance()->SavedReplayHeaders == null) return;
 
-
-        const ulong contentID = 0;
+        var cid = contentID ?? Service.PlayerState.ContentId;
 
         for (var i = 0; i < 3; i++)
         {
             var header = Instance()->SavedReplayHeaders[i];
             if (!header.IsValid) continue;
-            
-            header.LocalCID                   = contentID;
+
+            header.LocalCID                   = cid;
             Instance()->SavedReplayHeaders[i] = header;
         }
     }
@@ -362,16 +361,18 @@ public unsafe struct FFXIVReplay
         
         public byte FindPreviousChapterFromTime(uint ms)
         {
-            for (var i = (byte)(Length - 1); i > 0; i--)
-                if (this[i]->MS <= ms) return i;
+            var count = Math.Clamp(Length, 0, 64);
+            for (var i = count - 1; i > 0; i--)
+                if (this[i]->MS <= ms) return (byte)i;
             
             return 0;
         }
 
         public byte FindPreviousChapterType(byte chapter, byte type)
         {
-            for (var i = chapter; i > 0; i--)
-                if (this[i]->Type == type) return i;
+            var max = Math.Clamp(Length - 1, 0, 63);
+            for (var i = Math.Min((int)chapter, max); i > 0; i--)
+                if (this[i]->Type == type) return (byte)i;
             
             return 0;
         }
@@ -381,8 +382,9 @@ public unsafe struct FFXIVReplay
         
         public byte FindNextChapterType(byte chapter, byte type)
         {
-            for (var i = ++chapter; i < Length; i++)
-                if (this[i]->Type == type) return i;
+            var count = Math.Clamp(Length, 0, 64);
+            for (var i = chapter + 1; i < count; i++)
+                if (this[i]->Type == type) return (byte)i;
             
             return 0;
         }
@@ -443,15 +445,16 @@ public unsafe struct FFXIVReplay
     {
         var pulls       = 0;
         var longestPull = TimeSpan.Zero;
-        for (byte j = 0; j < ReplayChapters.Length; j++)
+        var count       = Math.Clamp(ReplayChapters.Length, 0, 64);
+        for (byte j = 0; j < count; j++)
         {
             var chapter = ReplayChapters[j];
-            if (chapter->Type != 2 && j != 0) continue;
+            if (chapter == null || (chapter->Type != 2 && j != 0)) continue;
 
-            if (j < ReplayChapters.Length - 1)
+            if (j < count - 1)
             {
                 var nextChapter = ReplayChapters[j + 1];
-                if (nextChapter->Type == 1)
+                if (nextChapter != null && nextChapter->Type == 1)
                 {
                     chapter = nextChapter;
                     j++;

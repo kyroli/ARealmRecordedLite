@@ -1,5 +1,4 @@
-﻿using Dalamud.Plugin.Services;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -10,6 +9,7 @@ using Dalamud.Game.Gui.Toast;
 using Dalamud.Game.Text.SeStringHandling;
 using Dalamud.Hooking;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
 using Lumina.Excel.Sheets;
 using MemoryPatch = ARealmRecordedLite.Utilities.MemoryPatch;
@@ -39,8 +39,6 @@ public static unsafe class ReplayManager
 
     private static readonly MemoryPatch RemoveProcessingLimitPatch =
         new("41 FF C7 48 39 43", [0x90, 0x90, 0x90]);
-
-    private static MemoryPatch? TargetActionTableSafetyPatch;
 
     public static readonly MemoryPatch ReplaceLocalPlayerNamePatch =
         new("75 ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ?? F6 05", [0x90, 0x90]);
@@ -138,14 +136,39 @@ public static unsafe class ReplayManager
 
     private static Hook<ExecuteCommandDelegate>? ExecuteCommandHook;
 
+    private static readonly CompSig ProcessEventEndSig =
+        new("E8 ?? ?? ?? ?? EB ?? 41 81 FF 42 15 01 00 75");
+
+    private delegate void ProcessEventEndDelegate(
+        EventFramework* eventFramework,
+        uint            eventId,
+        byte            currentEvent,
+        uint            currentEventParam,
+        uint            result);
+
+    private static Hook<ProcessEventEndDelegate>? ProcessEventEndHook;
+    private static int                            eventQueueSizeOffset;
+
     #endregion
 
     private static readonly HashSet<int> ExecuteCommandFlagsToIgnore = [201, 1981];
 
-    private static FFXIVReplay* LoadedReplay;
-    private static byte         QuickLoadChapter;
-    private static byte         SeekingChapter;
-    private static uint         SeekingOffset;
+    private static FFXIVReplay*        LoadedReplay;
+    private static byte                QuickLoadChapter;
+    private static byte                SeekingChapter;
+    private static uint                SeekingOffset;
+    private static bool                WasInPlayback;
+    private static FFXIVReplay.Header? CustomSlotPrevHeader;
+
+    public static void RestoreCustomSlotHeader()
+    {
+        if (CustomSlotPrevHeader is not { } prev) return;
+        CustomSlotPrevHeader = null;
+
+        var module = ContentsReplayModule.Instance();
+        if (module == null || module->SavedReplayHeaders == null) return;
+        module->SavedReplayHeaders[0] = prev;
+    }
 
     public static bool IsWaymarkVisible
     {
@@ -179,33 +202,6 @@ public static unsafe class ReplayManager
         );
 
         RemoveProcessingLimitPatch.Enable();
-
-        try
-        {
-            if (Service.SigScanner.TryScanModule("4B 8D 0C 0A 48 3B F1 75 ?? 41 80 FE 07 0F 84", out var addr))
-            {
-                var originalRel = *(int*)(addr + 15);
-                var newRel = originalRel + 6;
-                var newBytes = new byte[12];
-                newBytes[0] = 0x0F;
-                newBytes[1] = 0x84;
-                fixed (byte* p = &newBytes[2])
-                    *(int*)p = newRel;
-                for (var i = 6; i < 12; i++)
-                    newBytes[i] = 0x90;
-
-                TargetActionTableSafetyPatch = new MemoryPatch(addr + 7, newBytes.Select(b => (byte?)b).ToArray(), true);
-            }
-            else
-            {
-                Service.Log.Warning("未能定位 TargetActionTableSafety 签名，跳过安全补丁安装");
-            }
-        }
-        catch (Exception ex)
-        {
-            Service.Log.Error(ex, "初始化 TargetActionTableSafety 补丁失败");
-        }
-
         CreateGetReplaySegmentHookPatch.Enable();
         RemoveRecordReadyToastPatch.Enable();
         AlwaysRecordPatch.Enable();
@@ -260,13 +256,32 @@ public static unsafe class ReplayManager
 
         ExecuteCommandHook ??= ExecuteCommandSig.GetHook<ExecuteCommandDelegate>(OnExecuteCommandDetour);
         ExecuteCommandHook.Enable();
+
+        try
+        {
+            if (ProcessEventEndSig.TryGet(out var processEventEndSig)                            &&
+                Service.SigScanner.TryScanText(processEventEndSig!, out var processEventEndAddr) &&
+                *(byte*)(processEventEndAddr + 12) == 0x48                                       &&
+                *(byte*)(processEventEndAddr + 13) == 0x83                                       &&
+                *(byte*)(processEventEndAddr + 14) == 0xB9                                       &&
+                *(int*)(processEventEndAddr + 15) is var offset and > 0)
+            {
+                eventQueueSizeOffset = offset;
+                ProcessEventEndHook ??= Service.Hook.HookFromAddress<ProcessEventEndDelegate>(processEventEndAddr, ProcessEventEndDetour);
+                ProcessEventEndHook.Enable();
+            }
+            else
+                Service.Log.Warning("未能定位 ProcessEventEnd 签名，跳过回放事件结束安全保护");
+        }
+        catch (Exception ex)
+        {
+            Service.Log.Error(ex, "初始化 ProcessEventEnd 安全保护失败");
+        }
     }
 
     public static void Uninit()
     {
         RemoveProcessingLimitPatch.Disable();
-        TargetActionTableSafetyPatch?.Dispose();
-        TargetActionTableSafetyPatch = null;
         RemoveProcessingLimitPatch2.Disable();
         ForceFastForwardPatch.Disable();
         RemoveRecordReadyToastPatch.Disable();
@@ -318,7 +333,14 @@ public static unsafe class ReplayManager
         EventBeginHook?.Dispose();
         EventBeginHook = null;
 
+        ProcessEventEndHook?.Dispose();
+        ProcessEventEndHook  = null;
+        eventQueueSizeOffset = 0;
+
         Service.Toast.Toast -= OnToast;
+
+        WasInPlayback = false;
+        RestoreCustomSlotHeader();
 
         if (LoadedReplay == null) return;
 
@@ -376,22 +398,24 @@ public static unsafe class ReplayManager
 
     private static bool RequestPlaybackDetour(ContentsReplayModule* contentsReplayModule, byte slot)
     {
-        var                customSlot = slot == 100;
-        FFXIVReplay.Header prevHeader = new();
+        var customSlot = slot == 100;
 
         if (customSlot)
         {
             slot                                        = 0;
-            prevHeader                                  = contentsReplayModule->SavedReplayHeaders[0];
+            CustomSlotPrevHeader                      ??= contentsReplayModule->SavedReplayHeaders[0];
             contentsReplayModule->SavedReplayHeaders[0] = ReplayFileManager.LastSelectedHeader;
         }
         else
+        {
             ReplayFileManager.LastSelectedReplay = null;
+            RestoreCustomSlotHeader();
+        }
 
         var ret = RequestPlaybackHook.Original(contentsReplayModule, slot);
 
-        if (customSlot)
-            contentsReplayModule->SavedReplayHeaders[0] = prevHeader;
+        if (customSlot && !ret)
+            RestoreCustomSlotHeader();
 
         return ret;
     }
@@ -421,7 +445,17 @@ public static unsafe class ReplayManager
             contentsReplayModule->ReplayChapters[0]->Type == 1)
             contentsReplayModule->ReplayChapters[0]->Type = 5;
 
-        if (!contentsReplayModule->InPlayback) return;
+        if (!contentsReplayModule->InPlayback)
+        {
+            if (WasInPlayback)
+            {
+                WasInPlayback = false;
+                RestoreCustomSlotHeader();
+            }
+            return;
+        }
+
+        WasInPlayback = true;
 
         SetConditionFlag(ConditionFlag.OccupiedInCutSceneEvent, false);
 
@@ -506,6 +540,61 @@ public static unsafe class ReplayManager
             SetConditionFlag(ConditionFlag.WatchingCutscene, param1 != 0);
 
         return false;
+    }
+
+    // 防止回放中孤立事件结束调用在 EventQueue 与 EventState2 均未命中时越界解引用 EventQueue[end]
+    private static void ProcessEventEndDetour(
+        EventFramework* eventFramework,
+        uint            eventId,
+        byte            currentEvent,
+        uint            currentEventParam,
+        uint            result)
+    {
+        if (eventFramework == null                       ||
+            eventQueueSizeOffset <= 0                    ||
+            !ContentsReplayModule.Instance()->InPlayback ||
+            currentEvent == 7)
+        {
+            ProcessEventEndHook!.Original(eventFramework, eventId, currentEvent, currentEventParam, result);
+            return;
+        }
+
+        var basePtr = (byte*)eventFramework;
+        var mySize  = *(ulong*)(basePtr + eventQueueSizeOffset);
+        if (mySize == 0) return;
+
+        ref readonly var state2 = ref eventFramework->EventState2;
+        if (state2.EventId.Id != 0                       &&
+            state2.EventId.Id == eventId                 &&
+            state2.CurrentEvent == currentEvent          &&
+            state2.CurrentEventParam == currentEventParam)
+        {
+            ProcessEventEndHook!.Original(eventFramework, eventId, currentEvent, currentEventParam, result);
+            return;
+        }
+
+        var map     = *(EventState***)(basePtr + eventQueueSizeOffset - 24);
+        var mapSize = *(ulong*)(basePtr + eventQueueSizeOffset - 16);
+        var myOff   = *(ulong*)(basePtr + eventQueueSizeOffset - 8);
+        if (map == null || mapSize == 0) return;
+
+        var mask = mapSize - 1;
+        var end  = myOff + mySize;
+        for (var idx = myOff; idx < end; idx++)
+        {
+            var entry = map[idx & mask];
+            if (entry == null) break;
+
+            if (entry->EventId.Id == eventId                &&
+                entry->CurrentEvent == currentEvent         &&
+                entry->CurrentEventParam == currentEventParam)
+            {
+                ProcessEventEndHook!.Original(eventFramework, eventId, currentEvent, currentEventParam, result);
+                return;
+            }
+
+            if (*(uint*)((byte*)entry + 0x28) == 0) break;
+        }
     }
 
     #endregion
