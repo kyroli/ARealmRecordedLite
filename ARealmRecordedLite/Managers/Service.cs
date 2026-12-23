@@ -1,5 +1,3 @@
-using Dalamud.Game;
-using Dalamud.Game.ClientState.Objects;
 using Dalamud.Interface;
 using Dalamud.IoC;
 using Dalamud.Plugin;
@@ -52,10 +50,10 @@ public class Service
     [PluginService] public static IGameGui             Gui            { get; private set; } = null!;
     [PluginService] public static IGameInteropProvider Hook           { get; private set; } = null!;
     [PluginService] public static IPluginLog           Log            { get; private set; } = null!;
+    [PluginService] public static ISigScanner          SigScanner     { get; private set; } = null!;
     [PluginService] public static ITextureProvider     Texture        { get; private set; } = null!;
     [PluginService] public static IToastGui            Toast          { get; private set; } = null!;
 
-    public static IDalamudPluginInterface PI         { get; private set; } = null!;
-    public static IUiBuilder              UiBuilder  { get; private set; } = null!;
-    public static SigScanner              SigScanner { get; private set; } = new();
+    public static IDalamudPluginInterface PI        { get; private set; } = null!;
+    public static IUiBuilder              UiBuilder { get; private set; } = null!;
 }

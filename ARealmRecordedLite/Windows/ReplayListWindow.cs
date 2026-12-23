@@ -11,7 +11,6 @@ using Dalamud.Interface;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
-using Dalamud.Utility;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Dalamud.Bindings.ImGui;
@@ -211,7 +210,7 @@ public unsafe partial class ReplayListWindow : Window
                     using (ImRaii.Tooltip())
                     using (ImRaii.PushStyle(ImGuiStyleVar.ItemSpacing, Vector2.Zero))
                     {
-                        ImGui.TextUnformatted($"任务: {header.ContentFinderCondition.Name.ToDalamudString()}");
+                        ImGui.TextUnformatted($"任务: {header.ContentFinderCondition?.Name.ToString() ?? "未知任务"}");
                         if ((header.Info & 4) != 0)
                         {
                             ImGui.SameLine();
@@ -222,13 +221,14 @@ public unsafe partial class ReplayListWindow : Window
                         }
 
                         var foundPlayer = false;
+                        var localJobId  = header.LocalPlayerClassJob?.RowId;
                         ImGui.TextUnformatted("小队:");
                         foreach (var row in header.ClassJobs.OrderBy(row => row.UIPriority))
                         {
                             if (!Service.Texture.TryGetFromGameIcon(new(62100 + row.RowId), out var texture)) continue;
 
                             ImGui.SameLine();
-                            if (!foundPlayer && row.RowId == header.LocalPlayerClassJob.RowId)
+                            if (!foundPlayer && localJobId == row.RowId)
                             {
                                 ImGui.TextUnformatted($"  [ ");
 
@@ -320,7 +320,7 @@ public unsafe partial class ReplayListWindow : Window
             }
 
             var dutyName = header.IsCurrentFormatVersion
-                               ? cfcSheet.GetRowOrDefault(header.ContentFinderConditionID)?.Name.ExtractText() ?? string.Empty
+                               ? cfcSheet.GetRowOrDefault(header.ContentFinderConditionID)?.Name.ToString() ?? string.Empty
                                : string.Empty;
 
             displayName = $"{(string.IsNullOrEmpty(dutyName) ? "未命名录像" : dutyName)} [他号槽位 {slotIndex + 1}]";
@@ -351,7 +351,7 @@ public unsafe partial class ReplayListWindow : Window
 
         if (isAltSlot || !header.IsCurrentFormatVersion) return false;
 
-        var dutyName = cfcSheet.GetRowOrDefault(header.ContentFinderConditionID)?.Name.ExtractText();
+        var dutyName = cfcSheet.GetRowOrDefault(header.ContentFinderConditionID)?.Name.ToString();
         return !string.IsNullOrEmpty(dutyName) && dutyName.Contains(keyword, StringComparison.OrdinalIgnoreCase);
     }
 

@@ -11,7 +11,7 @@ namespace ARealmRecordedLite.Utilities;
 /// </summary>
 public record CompSig(string Signature, string? SignatureCN = null)
 {
-    public static bool IsClientCN => Service.ClientState.ClientLanguage == (ClientLanguage)4;
+    public static bool IsClientCN => Service.ClientState.ClientLanguage == ClientLanguage.ChineseSimplified;
 
     public string? Get() => TryGet(out var sig) ? sig : null;
 

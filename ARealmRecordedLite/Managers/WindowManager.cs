@@ -23,7 +23,7 @@ public class WindowManager
 
     private static void DrawWindows()
     {
-        using var font = FontManager.UIFont.Push();
+        using var font = FontManager.UIFont?.Push();
         WindowSystem?.Draw();
     }
 

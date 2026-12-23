@@ -35,6 +35,9 @@ public static unsafe class ReplayPacketManager
     {
         foreach (var packet in CustomPackets)
             packet.Value.Dispose();
+
+        CustomPackets.Clear();
+        buffer.Clear();
     }
 
     public static bool ReplayPacket(FFXIVReplay.DataSegment* segment, byte* data)

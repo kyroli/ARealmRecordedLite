@@ -87,5 +87,9 @@ public sealed class MemoryPatch : IDisposable
 
     public void Dispose() => Disable();
 
-    public static void DisposeAll() => memoryPatches.ForEach(patch => patch.Dispose());
+    public static void DisposeAll()
+    {
+        memoryPatches.ForEach(patch => patch.Dispose());
+        memoryPatches.Clear();
+    }
 }

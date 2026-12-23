@@ -28,11 +28,12 @@ jobs:
         shell: pwsh
         run: |
           $dalamudPath = "$env:RUNNER_TEMP\Dalamud"
-          New-Item -ItemType Directory -Force -Path $dalamudPath
-          Write-Host "Downloading Dalamud runtime..."
-          Invoke-WebRequest -Uri "https://goatcorp.github.io/dalamud-distrib/stg/latest.zip" -OutFile "$env:RUNNER_TEMP\dalamud.zip"
-          Write-Host "Extracting Dalamud runtime..."
-          Expand-Archive -Path "$env:RUNNER_TEMP\dalamud.zip" -DestinationPath $dalamudPath -Force
+          New-Item -ItemType Directory -Force -Path $dalamudPath | Out-Null
+          Write-Host "Downloading Dalamud-DailyRoutines runtime..."
+          Invoke-WebRequest -Uri "https://github.com/Dalamud-DailyRoutines/Dalamud/releases/latest/download/latest.7z" -OutFile "$env:RUNNER_TEMP\dalamud.7z"
+          Write-Host "Extracting Dalamud-DailyRoutines runtime..."
+          7z x "$env:RUNNER_TEMP\dalamud.7z" "-o$dalamudPath" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract dalamud.7z (exit code $LASTEXITCODE)" }
           Write-Host "Setting DALAMUD_HOME to $dalamudPath"
           "DALAMUD_HOME=$dalamudPath" >> $env:GITHUB_ENV
 
@@ -42,7 +43,7 @@ jobs:
         run: |
           $proj = Get-Content ARealmRecordedLite/ARealmRecordedLite.csproj | Out-String
           $version = [regex]::Match($proj, '<Version>(.*?)</Version>').Groups[1].Value
-          if (-not $version) { $version = "1.0.7.0" }
+          if (-not $version) { $version = "1.0.8.0" }
           Write-Host "Detected version: $version"
           "version=$version" >> $env:GITHUB_OUTPUT
 

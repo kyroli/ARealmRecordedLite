@@ -3,12 +3,11 @@
         <Title>A Realm Recorded Lite</Title>
         <Description>A Realm Recorded 精简版</Description>
         <Authors>UnknownX, AtmoOmen, Nynpsu</Authors>
-        <Version>1.0.7.0</Version>
+        <Version>1.0.8.0</Version>
         <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
     </PropertyGroup>
 
     <PropertyGroup>
-        <UseWindowsForms>true</UseWindowsForms>
         <ImplicitUsings>true</ImplicitUsings>
         <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
         <BaseOutputPath>$(SolutionDir)bin</BaseOutputPath>

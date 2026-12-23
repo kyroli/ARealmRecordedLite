@@ -9,7 +9,7 @@ using CompSig = ARealmRecordedLite.Utilities.CompSig;
 
 namespace ARealmRecordedLite;
 
-[StructLayout(LayoutKind.Explicit, Size = 0x730)]
+[StructLayout(LayoutKind.Explicit, Size = 0x748)]
 public unsafe struct ContentsReplayModule
 {
     private static readonly CompSig               InstanceSig = new("48 8D 0D ?? ?? ?? ?? 0F B6 D8 E8 ?? ?? ?? ?? 44 0F B6 C0");
@@ -320,11 +320,13 @@ public unsafe struct FFXIVReplay
 
         public bool IsLocked => IsValid && IsPlayable && (Info & 2) != 0;
 
-        public ContentFinderCondition ContentFinderCondition => 
-            (ContentFinderCondition)Service.Data.GetExcelSheet<ContentFinderCondition>().GetRowOrDefault(ContentFinderConditionID)!;
+        public ContentFinderCondition? ContentFinderCondition =>
+            Service.Data.GetExcelSheet<ContentFinderCondition>().GetRowOrDefault(ContentFinderConditionID);
 
-        public ClassJob LocalPlayerClassJob => 
-            (ClassJob)Service.Data.GetExcelSheet<ClassJob>().GetRowOrDefault(Jobs[PlayerIndex])!;
+        public ClassJob? LocalPlayerClassJob =>
+            PlayerIndex < 8
+                ? Service.Data.GetExcelSheet<ClassJob>().GetRowOrDefault(Jobs[PlayerIndex])
+                : null;
 
         private byte GetJobSafe(int i) => Jobs[i];
 
