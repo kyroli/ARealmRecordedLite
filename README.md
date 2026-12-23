@@ -7,7 +7,7 @@ A Realm Recorded 自用精简版，适用于国服 [Dalamud](https://github.com/
 在 Dalamud 自定义插件源中添加以下链接后搜索安装：
 
 ```text
-https://raw.githubusercontent.com/kyroli/NynpsuPlugins/main/pluginmaster.json
+https://raw.githubusercontent.com/nypasu/NypasuPlugins/main/pluginmaster.json
 ```
 
 ## 说明

@@ -1,12 +1,12 @@
 {
-    "Author": "UnknownX, AtmoOmen, Nynpsu",
+    "Author": "UnknownX, AtmoOmen, Nypasu",
     "Name": "A Realm Recorded Lite",
     "Punchline": "A Realm Recorded 精简版",
     "Description": "使用 /record 指令打开配置界面\n如显示相关指令未解锁, 请去摩杜纳第七天堂找异国的诗人完成任务「回顾英雄诗篇」\n\n支持全副本自动录制、回放管理、列表搜索与后台 NTFS 透明压缩。",
     "Changelog": "1.0.8.0:\n- 适配新版国服 Dalamud，优化字体显示与界面缩放支持\n- 优化启动加载速度与卸载清理，提升整体稳定性",
     "ApplicableVersion": "any",
     "IconUrl": "https://raw.githubusercontent.com/goatcorp/PluginDistD17/main/stable/ARealmRecorded/images/icon.png",
-    "RepoUrl": "https://github.com/kyroli/ARealmRecordedLite",
+    "RepoUrl": "https://github.com/nypasu/ARealmRecordedLite",
     "Tags": [
         "ARealmRecordedLite",
         "ARealmRecorded",

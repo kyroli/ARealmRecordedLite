@@ -2,7 +2,7 @@
     <PropertyGroup>
         <Title>A Realm Recorded Lite</Title>
         <Description>A Realm Recorded 精简版</Description>
-        <Authors>UnknownX, AtmoOmen, Nynpsu</Authors>
+        <Authors>UnknownX, AtmoOmen, Nypasu</Authors>
         <Version>1.0.8.0</Version>
         <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
     </PropertyGroup>
